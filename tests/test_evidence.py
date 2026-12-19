@@ -194,6 +194,7 @@ class EvidenceTests(unittest.TestCase):
         report = analyze(raw)
         point = contrast(report, "slot-1", "slot-2", True)["points"][0]
         self.assertEqual((point["wins"], point["losses"], point["ties"]), (8, 0, 0))
+        self.assertEqual(point["median_delta_bps_floor"], 5500)
         self.assertEqual(point["bonferroni_sign_p"], {"numerator": 1, "denominator": 128})
         self.assertEqual(gate(report, "slot-2", 8000, False), ("fail", 1))
 
@@ -207,4 +208,25 @@ class EvidenceTests(unittest.TestCase):
         point = report["systems"]["fresh-gpu"]["points"][0]["reliability"]
         self.assertEqual((point["n"], point["passes"], point["lower_bps"], point["upper_bps"]),
                          (40, 40, 9119, 10_000))
+        self.assertEqual(gate(report, "fresh-gpu", 4000, False), ("pass", 0))
+
+    def test_replication_sidecar_binds_plan_and_reproduces_gate(self):
+        from load_envelope.artifacts import read_study
+        from load_envelope.reliability import analyze_reliability
+
+        data = ROOT / "data" / "local"
+        raw, digest = read_study(data / "fresh-bound-study.json")
+        sidecar, sidecar_digest = read_study(data / "fresh-bound-environment.json")
+        self.assertEqual(digest, "4c27718290a0d54f5ad4fd82ff4923ce2ea75715a9cfcaa84c0eab99efe72a77")
+        self.assertEqual(sidecar_digest, "a0ecccb35b43814b336cd1d90bac3c4cf57a4325e61664ab69229424f09bdfb0")
+        protocol = sidecar.pop("protocol")
+        digest = sidecar.pop("environment_sha256")
+        encoded = json.dumps(sidecar, sort_keys=True, separators=(",", ":")).encode("ascii")
+        self.assertEqual(hashlib.sha256(encoded).hexdigest(), digest)
+        self.assertEqual(raw["design"]["protocol"], "env-" + digest)
+        self.assertEqual(protocol, raw["design"]["protocol"])
+        report = analyze_reliability(analyze(raw), 9000, 500, assume_independent=True)
+        point = report["systems"]["fresh-gpu"]["points"][0]
+        self.assertEqual(point["reliability"]["passes"], 40)
+        self.assertEqual(max(b["dispatch_lag_ms"]["max"] for b in point["blocks"]), 34)
         self.assertEqual(gate(report, "fresh-gpu", 4000, False), ("pass", 0))

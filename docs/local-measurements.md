@@ -65,3 +65,13 @@ python -m examples.measure_slots --runtime <pinned-llama-server.exe> --model <pi
 ```
 
 As in Study B, the archived slot experiment carries its original protocol label, with asset identity checked separately. The new environment sidecar binds asset digests, platform, device and selected launch settings, not the entire physical host state, collector source or workload protocol.
+
+## Study D — fresh-process replication with environment sidecar
+
+We repeated Study B once with the environment-recording collector in commit `19dd448005a4157b01462bb34b254ad27235a795`. It wrote 40 new run files against the plan before assembling the [replication study](../data/local/fresh-bound-study.json) (SHA-256 `4c27718290a0d54f5ad4fd82ff4923ce2ea75715a9cfcaa84c0eab99efe72a77`). The [environment sidecar](../data/local/fresh-bound-environment.json) has file SHA-256 `a0ecccb35b43814b336cd1d90bac3c4cf57a4325e61664ab69229424f09bdfb0`. Its canonical environment digest matched the protocol in the plan, each run, and the normalized study. The study exactly reassembled from the captured runs. No exact capture payload was reused from Study B.
+
+All **1,600 attempts** were dispatched and had no request errors; maximum recorded dispatch lag was **34 ms** against an 80 ms budget. All 40 repeats passed at 4 RPS, with the lowest reweighted joint pass rate of 100% and the same run-level interval **[91.19%, 100%]** under the stated IID assumption. We did not pool the two studies. This is same-host repeatability with the same scheduled workload, not validation across hardware, prompts or other operating conditions. The sidecar does not establish driver state, exclusive device use, or full protocol identity.
+
+```text
+python -m load_envelope data/local/fresh-bound-study.json --gate-system fresh-gpu --gate-rate-mrps 4000 --block-reliability-bps 9000 --assume-independent-repeats --format markdown
+```
