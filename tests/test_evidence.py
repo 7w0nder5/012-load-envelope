@@ -228,5 +228,12 @@ class EvidenceTests(unittest.TestCase):
         report = analyze_reliability(analyze(raw), 9000, 500, assume_independent=True)
         point = report["systems"]["fresh-gpu"]["points"][0]
         self.assertEqual(point["reliability"]["passes"], 40)
+        self.assertEqual(point["worst_pass_bps_floor"], 10000)
+        self.assertEqual(sum(b["dispatch_in_window"] for b in point["blocks"]), 1600)
+        self.assertEqual(sum(s["errors"] for b in point["blocks"] for s in b["strata"].values()), 0)
+        original = analyze(read_study(data / "fresh-study.json")[0])["systems"]["fresh-gpu"]["points"][0]
+        self.assertEqual(len({b["capture_fingerprint"] for b in original["blocks"] + point["blocks"]}), 80)
+        self.assertEqual([b["offered_schedule_fingerprint"] for b in point["blocks"]],
+                         [b["offered_schedule_fingerprint"] for b in original["blocks"]])
         self.assertEqual(max(b["dispatch_lag_ms"]["max"] for b in point["blocks"]), 34)
         self.assertEqual(gate(report, "fresh-gpu", 4000, False), ("pass", 0))

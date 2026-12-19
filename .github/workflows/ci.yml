@@ -37,3 +37,8 @@ jobs:
           for command in load-envelope load-envelope-assemble load-envelope-mix-validate load-envelope-plan load-envelope-paired load-envelope-llama-lab; do
             "$RUNNER_TEMP/wheel-test/bin/$command" --help
           done
+          data="$GITHUB_WORKSPACE/data/local"
+          "$RUNNER_TEMP/wheel-test/bin/load-envelope" "$data/fresh-bound-study.json" \
+            --plan "$data/fresh-bound-plan.json" --environment "$data/fresh-bound-environment.json" \
+            --gate-system fresh-gpu --gate-rate-mrps 4000 --block-reliability-bps 9000 \
+            --assume-independent-repeats --format markdown

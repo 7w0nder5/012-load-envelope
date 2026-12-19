@@ -2,6 +2,21 @@
 
 推理压测跑完后，真正要回答的是：**哪些已测试的请求速率，在业务流量构成变化后仍有证据支持达标？** Load Envelope 是一套离线分析工具，不会重新测压。它把失败算进分母，检查每档实际请求速率和重复试验是否充足，再计算请求类别占比区间内的联合 SLO。
 
+### 用真实测量复查上线决策
+
+以下两条命令从源码目录运行。第一条核对原始计划和环境文件，4 RPS 通过。第二条返回 `1`：双槽位在 8 RPS 的限制轮次为 `pair-01`，最差配比通过率只有 78%，低于要求的 90%。
+
+```text
+python -m load_envelope data/local/fresh-bound-study.json --plan data/local/fresh-bound-plan.json --environment data/local/fresh-bound-environment.json --gate-system fresh-gpu --gate-rate-mrps 4000 --format markdown
+python -m load_envelope data/local/slots-study.json --gate-system slot-2 --gate-rate-mrps 8000 --format markdown
+```
+
+0.3 版会标出阻止放行的速率、缺失轮次或限制轮次。实测 v2 中完全重复的请求记录会使所有副本失去资格，改 ID 或重排行序也不能增加有效样本。主分析、配对比较和配比检查都可传入单独保管的 `--plan` 与 `--environment`，核验不一致时退出码为 `2`。历史环境文件只绑定环境，不能代替事先固定的计划。
+
+同一到达计划在[新版双槽位复测](docs/local-measurements.md#study-e--paired-replication-with-a-design-bound-protocol)中得到 8/8 达标，与上面的历史实验不同。即使假设各轮独立，按两个配置同时计算的 95% 区间下界也只有 57.82%，不足以确认 90% 的整轮可靠性。两个实验分开保存，不能挑选更好的那批放行。
+
+### 合成对照
+
 ```text
 python -m examples.demo --output demo-study.json
 python -m load_envelope demo-study.json --format markdown

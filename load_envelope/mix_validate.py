@@ -3,11 +3,10 @@
 import argparse
 from fractions import Fraction
 import json
-from pathlib import Path
 import sys
 
-from .artifacts import read_study
-from .study import BPS, EvidenceError, analyze, floor, integer, require, reused_capture_fingerprints
+from .provenance import add_study_arguments, read_report
+from .study import BPS, EvidenceError, floor, integer, pair_gap, require, reused_capture_fingerprints
 
 
 def compare(report, reference, validation, max_optimism_bps=None):
@@ -27,11 +26,9 @@ def compare(report, reference, validation, max_optimism_bps=None):
         for block in report["design"]["blocks"]:
             old, new = before_by_block.get(block), after_by_block.get(block)
             result = {"rate_mrps": rate, "block": block}
-            if old is None or new is None or old["gaps"] or new["gaps"]:
-                results.append({**result, "status": "incomplete", "reason": "missing_or_ineligible_capture"})
-                continue
-            if old["capture_fingerprint"] in reused or new["capture_fingerprint"] in reused:
-                results.append({**result, "status": "incomplete", "reason": "reused_capture_payload"})
+            reason = pair_gap(old, new, reused)
+            if reason:
+                results.append({**result, "status": "incomplete", "reason": reason})
                 continue
             if old["arrival_schedule_fingerprint"] != new["arrival_schedule_fingerprint"]:
                 results.append({**result, "status": "incomplete", "reason": "arrival_schedule_mismatch"})
@@ -72,20 +69,20 @@ def compare(report, reference, validation, max_optimism_bps=None):
 
 
 def main(argv=None):
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("study", type=Path)
+    parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
+    add_study_arguments(parser)
     parser.add_argument("--reference", required=True)
     parser.add_argument("--validation", required=True)
     parser.add_argument("--max-optimism-bps", type=int,
                         help="fail if a matched projection overstates observed pass by more than this limit")
     args = parser.parse_args(argv)
     try:
-        raw, digest = read_study(args.study)
-        result = compare(analyze(raw), args.reference, args.validation, args.max_optimism_bps)
+        study, sources = read_report(args)
+        result = compare(study, args.reference, args.validation, args.max_optimism_bps)
     except EvidenceError as exc:
         print(f"load-envelope mix validation: {exc}", file=sys.stderr)
         return 2
-    result["study_sha256"] = digest
+    result.update(sources)
     sys.stdout.buffer.write((json.dumps(result, sort_keys=True, indent=2) + "\n").encode("ascii"))
     if result["evaluated_pairs"] != result["planned_pairs"]:
         return 2

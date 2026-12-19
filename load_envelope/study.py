@@ -94,10 +94,24 @@ def floor(n):
     return n.numerator // n.denominator
 
 
-def reused_capture_fingerprints(systems):
-    counts = Counter(block["capture_fingerprint"] for system in systems
-                     for point in system["points"] for block in point["blocks"])
+def _reused_payloads(blocks):
+    counts = Counter(block["capture_fingerprint"] for block in blocks)
     return {digest for digest, count in counts.items() if count > 1}
+
+
+def reused_capture_fingerprints(systems):
+    return _reused_payloads(block for system in systems
+                            for point in system["points"] for block in point["blocks"])
+
+
+def pair_gap(left, right, reused):
+    """Explain missing, ineligible or repeated payloads before schedule checks."""
+    for row in (left, right):
+        if row is not None and (row["capture_fingerprint"] in reused or "reused_capture_payload" in row["gaps"]):
+            return "reused_capture_payload"
+    if left is None or right is None or left["gaps"] or right["gaps"]:
+        return "missing_or_ineligible_capture"
+    return None
 
 
 def measure(run, strata, minimum, tolerance, dispatch_lag_budget=None):
@@ -228,6 +242,15 @@ def analyze(raw):
             require(capture_id not in capture_ids, "capture_id reused across runs")
             capture_ids.add(capture_id)
         observed[key] = measure(run, strata, minimum, tolerance, dispatch_lag_budget)
+
+    if version == 2 and d["evidence"] == "measured":
+        # Quarantine every copy, not just the last one encountered: an input
+        # permutation must never choose which system gets credit for a capture.
+        reused = _reused_payloads(observed.values())
+        for block_result in observed.values():
+            if block_result["capture_fingerprint"] in reused:
+                block_result["gaps"].append("reused_capture_payload")
+                block_result["worst_mix"] = block_result["best_mix"] = None
 
     report = {}
     for system in systems:

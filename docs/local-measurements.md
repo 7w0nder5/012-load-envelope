@@ -27,7 +27,7 @@ python -m load_envelope.mix_validate data/local/mix-study.json --reference long2
 python -m load_envelope.mix_validate data/local/mix-study.json --reference long20 --validation long80 --max-optimism-bps 200
 ```
 
-To recollect, start the pinned optional runtime with the settings above and launch `python -m examples.measure_local --port <loopback-port> --output-dir <new-directory>`. Never use these rates as settings for another system without collecting its own evidence.
+To recollect, start the pinned optional runtime with the settings above and launch `python -m examples.measure_local --port <loopback-port> --output-dir <new-directory>`. This exploratory runner uses a fixed label; it does not verify the externally launched server or produce a design-bound sidecar. Never use these rates as settings for another system without collecting its own evidence.
 
 ## Study B — forty separate process starts at 4 RPS
 
@@ -64,7 +64,7 @@ python -m load_envelope.paired data/local/slots-study.json --baseline slot-1 --t
 python -m examples.measure_slots --runtime <pinned-llama-server.exe> --model <pinned-gguf> --port 18560 --device Vulkan0 --output-dir <new-dir>
 ```
 
-As in Study B, the archived slot experiment carries its original protocol label, with asset identity checked separately. The new environment sidecar binds asset digests, platform, device and selected launch settings, not the entire physical host state, collector source or workload protocol.
+As in Study B, the archived slot experiment carries its original protocol label, with asset identity checked separately. The v0.2.0 environment sidecar used in Study D binds asset digests, platform, device and selected launch settings, not the entire physical host state, collector source or workload protocol.
 
 ## Study D — fresh-process replication with environment sidecar
 
@@ -73,5 +73,28 @@ We repeated Study B once with the environment-recording collector in commit `19d
 All **1,600 attempts** were dispatched and had no request errors; maximum recorded dispatch lag was **34 ms** against an 80 ms budget. All 40 repeats passed at 4 RPS, with the lowest reweighted joint pass rate of 100% and the same run-level interval **[91.19%, 100%]** under the stated IID assumption. We did not pool the two studies. This is same-host repeatability with the same scheduled workload, not validation across hardware, prompts or other operating conditions. The sidecar does not establish driver state, exclusive device use, or full protocol identity.
 
 ```text
-python -m load_envelope data/local/fresh-bound-study.json --gate-system fresh-gpu --gate-rate-mrps 4000 --block-reliability-bps 9000 --assume-independent-repeats --format markdown
+python -m load_envelope data/local/fresh-bound-study.json --plan data/local/fresh-bound-plan.json --environment data/local/fresh-bound-environment.json --gate-system fresh-gpu --gate-rate-mrps 4000 --block-reliability-bps 9000 --assume-independent-repeats --format markdown
 ```
+
+The [original plan](../data/local/fresh-bound-plan.json) was archived from the acquisition directory, not reconstructed from the study. Its file SHA-256 is `4c9458049caf48cfa7eb0635975e615ba7e5ebdfa64cc642e75fbb086b32fbcf`. It is checked separately from this historical `environment_only` sidecar.
+
+## Study E — paired replication with a design-bound protocol
+
+We reran Study C using the 0.3.0 lab: 8 RPS, 80 attempts per arm in each of eight blocks, one or two slots, 1,024 context tokens per slot. The 16 fresh processes used the same offered schedules and class labels as Study C, including each seeded shuffle. The outputs were recorded in a new directory. The assembled study matched all 16 individual capture files; across **1,280 attempts**, no request errors or dispatch gaps were recorded and the largest dispatch lag was 26 ms. The collection did not isolate the machine from other work.
+
+| File | SHA-256 |
+| --- | --- |
+| [Plan](../data/local/slots-bound-plan.json) | `6ab4566175d3ec39cadbc5e362efaf861278fc02176abd0ac14b5e1c908f6a54` |
+| [Environment](../data/local/slots-bound-environment.json) | `542e99928315b744604f007fd3009e902c50df6d4d0978d86a2ebf1c0445c5a8` |
+| [Study](../data/local/slots-bound-study.json) | `de225b9da659c8b413c7b9ae1b59a87af3355836035a219377eecbe5e24de10d` |
+
+The two-slot arm again improved all eight paired 50:50 outcomes. Median difference: +53.125 percentage points (the CLI floors the result to 5,312 bps). In the one-slot arm's limiting block, `pair-08`, 23/40 long requests and 7/40 short requests met the objective. All 50 misses violated the first-token latency budget. At 80% short, the worst reweight was **25.50%**. There were no transport errors in that block: a successful response alone does not imply acceptable latency.
+
+Unlike Study C, the two-slot arm passed all observed blocks, including the worst reweight. That does **not** resolve the disagreement between sessions. We retain both studies without pooling, replacing the earlier failure or attributing the difference to a code change. For an illustrative 90% run-reliability gate at 5% family error across both arms, the lower limit for eight passes in eight runs is only **57.82%** even under the unverified independent-repeat assumption. The empirical gate passes; the combined gate is inconclusive (exit `2`).
+
+```text
+python -m load_envelope.paired data/local/slots-bound-study.json --plan data/local/slots-bound-plan.json --environment data/local/slots-bound-environment.json --baseline slot-1 --treatment slot-2
+python -m load_envelope data/local/slots-bound-study.json --plan data/local/slots-bound-plan.json --environment data/local/slots-bound-environment.json --gate-system slot-2 --gate-rate-mrps 8000 --block-reliability-bps 9000 --assume-independent-repeats --format markdown
+```
+
+Use Study C's recollection command with a **new** output directory. The new protocol binds a digest of the original design, collector and runner source hashes, shared launcher source hash, launch settings, prompt hashes and output budgets, request options, warm-up, worker and timeout limits, and seed rules. File consistency checks do not verify hardware exclusivity, execution of the declared code or independence of samples.

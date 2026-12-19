@@ -4,9 +4,21 @@
 
 [中文说明](README.zh-CN.md) · [Method and protocol](docs/methodology.md) · [Literature](docs/literature.md) · [Synthetic controls](docs/results.md) · [Local measurements](docs/local-measurements.md) · [Public replay](docs/public-replay.md)
 
-Version 0.2 adds dispatch-verified study records, a localhost llama.cpp lab, independent-run reliability bounds, and a held-out workload-mix check. A matching protocol string and a capture ID do not prove that two runs were comparable or independent.
+Version 0.3 checks a study against a separate plan and lab environment record, identifies the point blocking rollout and quarantines exact duplicate measured captures. A matching protocol string and a capture ID do not prove that two runs were comparable or independent.
 
-## Run the two experiments
+## Try a measured decision
+
+From the source checkout, reproduce a 4 RPS decision from the archived 40-run study:
+
+```text
+python -m load_envelope data/local/fresh-bound-study.json --plan data/local/fresh-bound-plan.json --environment data/local/fresh-bound-environment.json --gate-system fresh-gpu --gate-rate-mrps 4000 --format markdown
+```
+
+The expected result is **pass**. The external plan fixes the design; this historical sidecar binds the environment only. For a measured failure, run `python -m load_envelope data/local/slots-study.json --gate-system slot-2 --gate-rate-mrps 8000 --format markdown`. It exits `1` and identifies `pair-01` at 78% under its worst allowed mix. The breakdown separates request errors, latency misses and short outputs; one request can miss multiple objectives. [Rollout checklist (中文)](docs/rollout-check.md)
+
+The [new paired replication](docs/local-measurements.md#study-e--paired-replication-with-a-design-bound-protocol) tells a different story: the two-slot configuration passed 8/8 blocks, yet the lower run-reliability limit was just 57.82%. Both sessions remain available; passing on a rerun does not cancel an earlier failure.
+
+## Run the synthetic controls
 
 Python 3.10+, no external Python packages, GPU, networking, or credentials. From the repository root:
 
@@ -34,6 +46,15 @@ python -m load_envelope.assemble --plan plan.json --output study.json run-a.json
 ```
 
 Assembly validates all supplied rows, reports missing cells during analysis, and publishes a new complete file atomically using hardlinks on the destination volume (NTFS, APFS, and ext4 support them). It never replaces an existing output file.
+
+### Verify a predeclared experiment
+
+The analysis, paired comparison and mix validation commands accept these independent checks. Use full option names.
+
+- `--plan plan.json` compares the original study's schema and design with a separately preserved plan. Object key order and whitespace do not matter; array order and JSON types do. The plan fixes the grid, thresholds and protocol, not CLI choices such as the reliability target.
+- `--environment environment.json` recomputes the measured v2 lab sidecar's digest and checks the protocol. New runner records also bind the design excluding the self-referential protocol field (`environment_and_design`); old records identify only `environment_only`. The fresh-process and slot runners archive collector settings, prompt hashes, token budgets, warm-up, seed rules and source hashes without request or completion text.
+
+A mismatch exits `2` without a decision. Successful checks record the hashes of the supplied files. Keep the original plan in a trusted location separate from incoming results: a digest does not authenticate a producer, verify the running hardware, or prove the declared protocol was executed. No companion files are discovered automatically.
 
 ### Study JSON v1 and v2
 
@@ -66,6 +87,8 @@ python -m load_envelope demo-study.json --gate-system steady --gate-rate-mrps 20
 ```
 
 For real CI omit `--allow-synthetic-gate`. A measured v1 report is descriptive by default; only `--allow-legacy-scheduled-only` explicitly permits an old-format gate, without upgrading its evidence. Exit `0` means a pass (or successful report generation without a gate); `1` means a failing gate; `2` means invalid input, unsupported evidence, incomplete evidence through the target, or inconclusive optional inference. A valid failing or incomplete gate still emits its report. The target must appear on the tested design grid.
+
+`gate.blocker` locates the first point for the deciding reason. After evidence-type checks, incomplete evidence through the target takes precedence over observed failure, then reliability failure and finally an inconclusive interval. The complete grid remains in the report. A measured v2 payload repeated anywhere in the study makes **every copy** ineligible (`reused_capture_payload`), even after relabeling request IDs or reordering rows. Coarse clocks can produce genuine ties; retain finer source measurements to investigate them rather than changing IDs.
 
 ### Optional reliability gate and mix holdout
 

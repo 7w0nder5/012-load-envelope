@@ -1,35 +1,79 @@
 import argparse
 import json
-from pathlib import Path
 import sys
 
-from .study import EvidenceError, analyze, require
+from .study import EvidenceError, require
 from .reliability import analyze_reliability
-from .artifacts import read_study
+from .provenance import add_study_arguments, read_report
 
 
-def gate(report, system, rate, allow_synthetic, allow_legacy=False):
+def _decision(report, system, rate, allow_synthetic, allow_legacy):
     require(system in report["systems"], "unknown gate system")
     points = report["systems"][system]["points"]
     require(any(p["rate_mrps"] == rate for p in points), "gate rate is not in planned grid")
     prefix = [p for p in points if p["rate_mrps"] <= rate]
     if report["evidence"] == "synthetic" and not allow_synthetic:
-        return "synthetic_evidence", 2
+        return "synthetic_evidence", 2, None
     if (report["evidence"] == "measured" and not allow_legacy
             and report["arrival_evidence"] != "client_dispatch_offsets"):
-        return "dispatch_evidence_required", 2
-    if any(p["status"] == "incomplete" for p in prefix):
-        return "incomplete", 2
-    if not prefix[-1]["in_observed_pass_prefix"]:
-        return "fail", 1
-    if "reliability" in report:
-        states = {p["reliability"]["status"] for p in prefix}
-        if "fail" in states:
-            return "fail", 1
-        if "inconclusive" in states:
-            return "inconclusive", 2
-        return "pass", 0
-    return "pass", 0
+        return "dispatch_evidence_required", 2, None
+    # Evidence gaps take precedence over failures. Within each reason, show
+    # the first rate that blocks the requested prefix, not just the target.
+    for layer, state, code in (("observed", "incomplete", 2), ("observed", "fail", 1),
+                               ("reliability", "fail", 1), ("reliability", "inconclusive", 2)):
+        if layer == "reliability" and layer not in report:
+            continue
+        for point in prefix:
+            result = point if layer == "observed" else point[layer]
+            if result["status"] != state:
+                continue
+            blocker = {"layer": layer, "rate_mrps": point["rate_mrps"]}
+            if state == "incomplete":
+                blocker["missing_blocks"] = point["missing_blocks"]
+                blocker["block_gaps"] = {b["block"]: b["gaps"] for b in point["blocks"] if b["gaps"]}
+            elif layer == "observed":
+                blocker["limiting_block"] = point["limiting_block"]
+                blocker["worst_pass_bps_floor"] = point["worst_pass_bps_floor"]
+            else:
+                blocker.update(lower_bps=result["lower_bps"], upper_bps=result["upper_bps"])
+            return state, code, blocker
+    return "pass", 0, None
+
+
+def gate(report, system, rate, allow_synthetic, allow_legacy=False):
+    return _decision(report, system, rate, allow_synthetic, allow_legacy)[:2]
+
+
+def gate_markdown(report):
+    decision = report["gate"]
+    lines = ["", f"Gate: **{decision['status']}** for `{decision['system']}` "
+                 f"through {decision['rate_mrps']} mRPS."]
+    blocker = decision["blocker"]
+    if blocker is None:
+        return lines
+    lines.append(f"Blocking {blocker['layer']} point: {blocker['rate_mrps']} mRPS.")
+    if "missing_blocks" in blocker:
+        if blocker["missing_blocks"]:
+            lines.append("Missing blocks: " + ", ".join(blocker["missing_blocks"]) + ".")
+        lines.extend(f"Block `{key}`: {', '.join(gaps)}." for key, gaps in blocker["block_gaps"].items())
+    elif "limiting_block" in blocker:
+        lines.append(f"Limiting block: `{blocker['limiting_block']}` "
+                     f"({blocker['worst_pass_bps_floor']} bps, worst mix).")
+        points = report["systems"][decision["system"]]["points"]
+        point = next(p for p in points if p["rate_mrps"] == blocker["rate_mrps"])
+        block = next(b for b in point["blocks"] if b["block"] == blocker["limiting_block"])
+        lines.extend(("", "| Stratum | Worst share (bps) | Joint passes / attempts | Errors | "
+                      "TTFT misses | E2E misses | TPOT misses | Short outputs |",
+                      "| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |"))
+        for key, row in block["strata"].items():
+            lines.append(f"| `{key}` | {block['worst_mix']['share_bps'][key]} | "
+                         f"{row['compliant']} / {row['attempts']} | {row['errors']} | "
+                         f"{row['ttft_misses']} | {row['e2e_misses']} | {row['tpot_misses']} | "
+                         f"{row['short_outputs']} |")
+        lines.extend(("", "Miss counts can overlap. Joint attainment counts each attempt once."))
+    else:
+        lines.append(f"Run-level interval: {blocker['lower_bps']}–{blocker['upper_bps']} bps.")
+    return lines
 
 
 def markdown(report):
@@ -39,9 +83,16 @@ def markdown(report):
              f"- Protocol: `{report['protocol']}`",
              f"- Arrival evidence: `{report['arrival_evidence']}`",
              f"- Joint pass target: `{report['target_pass_bps']}` bps",
-             f"- Study SHA-256: `{report['study_sha256']}`", "",
-             "| System | Target RPS | Reweighted worst pass (bps, floor) | Point | Within observed pass prefix |",
-             "| --- | ---: | ---: | --- | --- |"]
+             f"- Study SHA-256: `{report['study_sha256']}`"]
+    if "plan_sha256" in report:
+        lines.append(f"- Matched plan SHA-256: `{report['plan_sha256']}`")
+    if "environment_binding" in report:
+        lines.append(f"- Matched sidecar SHA-256: `{report['environment_file_sha256']}` "
+                     f"(`{report['environment_binding']}`)")
+    if "gate" in report:
+        lines.extend(gate_markdown(report))
+    lines.extend(("", "| System | Target RPS | Reweighted worst pass (bps, floor) | Point | Within observed pass prefix |",
+                  "| --- | ---: | ---: | --- | --- |"))
     for system, result in report["systems"].items():
         for point in result["points"]:
             worst = point["worst_pass_bps_floor"]
@@ -70,16 +121,14 @@ def markdown(report):
                 counts = "—" if row["n"] is None else f"{row['passes']} / {row['n']}"
                 bounds = "—" if row["n"] is None else f"{row['lower_bps']}–{row['upper_bps']}"
                 lines.append(f"| `{system}` | {point['rate_mrps']} | {counts} | {bounds} | {row['status']} |")
-    if "gate" in report:
-        lines.extend(("", f"Gate: **{report['gate']['status']}**."))
     lines.extend(("", "Mix bounds are conditional reweightings, not reruns at alternative traffic shares. "
                   "Only planned grid points are evaluated; this is not a production guarantee."))
     return "\n".join(lines) + "\n"
 
 
 def main(argv=None):
-    parser = argparse.ArgumentParser(prog="load-envelope")
-    parser.add_argument("study", type=Path)
+    parser = argparse.ArgumentParser(prog="load-envelope", allow_abbrev=False)
+    add_study_arguments(parser)
     parser.add_argument("--format", choices=("json", "markdown"), default="json")
     parser.add_argument("--gate-system")
     parser.add_argument("--gate-rate-mrps", type=int)
@@ -88,7 +137,7 @@ def main(argv=None):
                         help="explicitly allow a measured v1 gate without dispatch evidence")
     parser.add_argument("--block-reliability-bps", type=int,
                         help="enable simultaneous reliability inference for independent repeated runs")
-    parser.add_argument("--family-alpha-bps", type=int, default=500)
+    parser.add_argument("--family-alpha-bps", type=int, help="family error budget in bps (default: 500)")
     parser.add_argument("--assume-independent-repeats", action="store_true")
     args = parser.parse_args(argv)
     try:
@@ -96,20 +145,21 @@ def main(argv=None):
                 "specify both gate system and rate")
         require(not (args.allow_synthetic_gate or args.allow_legacy_scheduled_only) or args.gate_system is not None,
                 "gate options require a gate")
-        raw, digest = read_study(args.study)
-        report = analyze(raw)
+        report, sources = read_report(args)
         if args.block_reliability_bps is not None:
-            analyze_reliability(report, args.block_reliability_bps, args.family_alpha_bps,
+            alpha = 500 if args.family_alpha_bps is None else args.family_alpha_bps
+            analyze_reliability(report, args.block_reliability_bps, alpha,
                                 assume_independent=args.assume_independent_repeats)
         else:
-            require(args.family_alpha_bps == 500 and not args.assume_independent_repeats,
+            require(args.family_alpha_bps is None and not args.assume_independent_repeats,
                     "inference options require block reliability mode")
-        report["study_sha256"] = digest
+        report.update(sources)
         code = 0
         if args.gate_system is not None:
-            status, code = gate(report, args.gate_system, args.gate_rate_mrps,
-                                args.allow_synthetic_gate, args.allow_legacy_scheduled_only)
+            status, code, blocker = _decision(report, args.gate_system, args.gate_rate_mrps,
+                                              args.allow_synthetic_gate, args.allow_legacy_scheduled_only)
             report["gate"] = {"system": args.gate_system, "rate_mrps": args.gate_rate_mrps, "status": status,
+                              "blocker": blocker,
                               "criterion": "observed_prefix_and_independent_run_reliability"
                               if "reliability" in report else "observed_prefix"}
         output = (markdown(report) if args.format == "markdown"

@@ -12,6 +12,24 @@ from load_envelope.reliability import (analyze_reliability, lower_bound_bps,
 from load_envelope.study import EvidenceError, analyze
 
 
+def enumerated_upper_tail(n, k, p_bps):
+    return Fraction(sum(comb(n, i) * p_bps**i * (10_000 - p_bps)**(n - i)
+                        for i in range(k, n + 1)), 10_000**n)
+
+
+def enumerated_lower_bound(n, successes, tail_alpha):
+    if not successes:
+        return 0
+    lo, hi = 0, 10_000
+    while lo + 1 < hi:
+        mid = (lo + hi) // 2
+        if enumerated_upper_tail(n, successes, mid) <= tail_alpha:
+            lo = mid
+        else:
+            hi = mid
+    return lo
+
+
 class ReliabilityTests(unittest.TestCase):
     def test_analytic_stress_exposes_repeat_dependence(self):
         result = stress()
@@ -23,6 +41,22 @@ class ReliabilityTests(unittest.TestCase):
         self.assertEqual(upper_tail(4, 0, 0), 1)
         self.assertEqual(upper_tail(4, 4, 10_000), 1)
         self.assertEqual(upper_tail(4, 4, 0), 0)
+
+    def test_optimized_tail_matches_original_enumeration(self):
+        for n in (0, 1, 2, 3, 7, 16, 40):
+            for k in range(n + 2):
+                for p_bps in (0, 1, 999, 5000, 9001, 9999, 10_000):
+                    self.assertEqual(upper_tail(n, k, p_bps),
+                                     enumerated_upper_tail(n, k, p_bps),
+                                     (n, k, p_bps))
+
+    def test_optimized_bounds_match_original_enumeration(self):
+        for n in (2, 7, 17, 40):
+            for successes in sorted({0, 1, n // 2, n, n + 1}):
+                for alpha in (Fraction(1, 10), Fraction(1, 240), Fraction(1, 10_000)):
+                    self.assertEqual(lower_bound_bps(n, successes, alpha),
+                                     enumerated_lower_bound(n, successes, alpha),
+                                     (n, successes, alpha))
 
     def test_quantized_bounds_are_conservative(self):
         alpha = Fraction(1, 40)

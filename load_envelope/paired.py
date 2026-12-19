@@ -4,12 +4,11 @@ import argparse
 from fractions import Fraction
 import json
 from math import comb
-from pathlib import Path
 from statistics import median
 import sys
 
-from .artifacts import read_study
-from .study import BPS, EvidenceError, analyze, floor, require, reused_capture_fingerprints
+from .provenance import add_study_arguments, read_report
+from .study import BPS, EvidenceError, floor, pair_gap, require, reused_capture_fingerprints
 
 
 def sign_p_value(wins, losses):
@@ -37,10 +36,9 @@ def contrast(report, baseline, treatment, independent):
         values = []
         for key in report["design"]["blocks"]:
             a, b = left.get(key), right.get(key)
-            if a is None or b is None or a["gaps"] or b["gaps"]:
-                gaps.append({"block": key, "reason": "missing_or_ineligible_capture"})
-            elif a["capture_fingerprint"] in reused or b["capture_fingerprint"] in reused:
-                gaps.append({"block": key, "reason": "reused_capture_payload"})
+            reason = pair_gap(a, b, reused)
+            if reason:
+                gaps.append({"block": key, "reason": reason})
             elif a["offered_schedule_fingerprint"] != b["offered_schedule_fingerprint"]:
                 gaps.append({"block": key, "reason": "unmatched_offered_schedule"})
             else:
@@ -62,20 +60,20 @@ def contrast(report, baseline, treatment, independent):
 
 
 def main(argv=None):
-    p = argparse.ArgumentParser(description=__doc__)
-    p.add_argument("study", type=Path)
+    p = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
+    add_study_arguments(p)
     p.add_argument("--baseline", required=True)
     p.add_argument("--treatment", required=True)
     p.add_argument("--assume-independent-signs", action="store_true",
                    help="show a two-sided sign test under independent fair nonzero signs under the null")
     args = p.parse_args(argv)
     try:
-        raw, digest = read_study(args.study)
-        report = contrast(analyze(raw), args.baseline, args.treatment, args.assume_independent_signs)
+        study, sources = read_report(args)
+        report = contrast(study, args.baseline, args.treatment, args.assume_independent_signs)
     except EvidenceError as exc:
         print(f"load-envelope paired: {exc}", file=sys.stderr)
         return 2
-    report["study_sha256"] = digest
+    report.update(sources)
     sys.stdout.buffer.write((json.dumps(report, indent=2, sort_keys=True) + "\n").encode("ascii"))
     return 2 if any(p["gaps"] for p in report["points"]) else 0
 

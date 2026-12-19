@@ -120,7 +120,7 @@ def capture(port, system, rate_mrps, block, protocol, attempts, long_bps, seed, 
 
 
 def main(argv=None):
-    p = argparse.ArgumentParser(description=__doc__)
+    p = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     for key in ("system", "block", "protocol"):
         p.add_argument(f"--{key}", required=True)
     for key, default in (("port", None), ("rate-mrps", None), ("attempts", 100),

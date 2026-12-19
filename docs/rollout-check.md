@@ -9,11 +9,19 @@ Load Envelope 适合做离线 CI 门禁。它不会部署服务，也不会替�
 用发行版附带的两份实测工件验证 CI 接线。在第一条命令中，`4000` 是 4 RPS，每个完整块使用 90% 的请求级联合 SLO，额外要求整块运行的达标概率下界至少 90%。它在文档所述且未验证的 IID 假设下返回 `0`。第二条命令返回 `1`：双槽位在 8 RPS 比单槽位更好，但不能据此放行。
 
 ```text
-python -m load_envelope data/local/fresh-study.json --gate-system fresh-gpu --gate-rate-mrps 4000 --block-reliability-bps 9000 --assume-independent-repeats
+python -m load_envelope data/local/fresh-bound-study.json --plan data/local/fresh-bound-plan.json --environment data/local/fresh-bound-environment.json --gate-system fresh-gpu --gate-rate-mrps 4000 --block-reliability-bps 9000 --assume-independent-repeats
 python -m load_envelope data/local/slots-study.json --gate-system slot-2 --gate-rate-mrps 8000
 ```
 
 即使返回 `0`，仍应单独验证线上流量、输出质量、资源余量和故障时的回退。这里的 dispatch 时钟是客户端观测，不替代服务端 trace。参见[本机结果](local-measurements.md)和[方法限制](methodology.md)。
+
+## 如何核对和排障
+
+将采集前的计划保存在受控位置，由 CI 指定 `--plan`，而不是从待审查的结果里重新提取。外部计划检查原始数组顺序、字段类型和所有设计值；对象键顺序及空白不影响比较。重复运行可靠性目标、显著性预算等命令行参数仍需在 CI 中单独固定。
+
+传入 `--environment` 时，旧采集记录返回 `environment_only`；新版独立进程和槽位实验的记录还绑定设计，返回 `environment_and_design`。二者都只验证文件之间的关联，不能认证物理主机或证明服务器执行了声明的协议。任一核验失败返回 `2` 并写入标准错误，不会输出放行报告。
+
+拿到有效报告后查 `gate.blocker`。既有缺口又有不达标点时，仍按缺口优先返回 `2`，其他点的失败信息保留在完整网格里。实测 v2 发现 `reused_capture_payload` 会同时隔离所有副本，不由输入顺序选择可信的那一个。检查重复导入及计时分辨率，在补齐前不能把它们算作不同重复。若为达标率不足，Markdown 会列出限制轮次的分层计数；同一请求可同时违反多项延迟约束，不能把各列直接相加。
 
 ## 样本量并非越大越好
 

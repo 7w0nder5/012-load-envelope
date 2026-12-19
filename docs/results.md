@@ -46,3 +46,20 @@ The [48 timing observations](../data/local/analyzer-timings.json) have SHA-256 `
 ```text
 python -m examples.compare_analyzer --base <baseline-checkout> --new . --study public-study.json --rounds 24 --output timings.json
 ```
+
+## Experiment E — uncached exact confidence limits
+
+The 0.3.0 implementation sums the shorter binomial tail with an integer recurrence and compares its numerator to the scaled error budget by cross-multiplication. This removes repeated exponentiation and fraction reduction inside the binary search. Integer endpoints and outward rounding are unchanged.
+
+On Windows x64, CPython 3.14.2, the [comparison harness](../examples/benchmark_bounds.py) ran six alternating pairs of isolated interpreters against v0.2.0 (`7a963f1947f639740689d5a25b87eca0e36f98ca`) and the revised module. Each timed section computes **532 uncached lower bounds** across 19 sample sizes and four tail probabilities; startup, imports and data preparation are outside the timer. Every answer matched. The median went from **1,364.861 ms to 117.745 ms** (11.59× for this kernel). This is not a throughput improvement for model inference or a speedup for an entire analysis.
+
+| Version | Six timed sections (ms, in run order) |
+| --- | --- |
+| 0.2.0 | 1355.292, 1402.395, 1368.509, 1369.434, 1361.213, 1350.853 |
+| 0.3.0 | 116.976, 117.286, 118.664, 116.487, 118.204, 118.261 |
+
+Use two trusted source checkouts. Each one supplies the code executed for its measurement:
+
+```text
+python -m examples.benchmark_bounds --base <v0.2.0-checkout> --new . --rounds 6
+```

@@ -18,7 +18,9 @@
 
 `rate_mrps` 的单位是千分之一请求/秒，因此 `1000 mrps = 1 request/s`。所有 basis-point 字段以 `10_000` 为 100%。设计在看到结果后不得重写；若模型、tokenizer、请求集、服务参数、到达过程、超时规则、硬件或测量时钟发生变化，应使用新的 `protocol`，而不是把不可比的 run 追加到原 study。
 
-`protocol` 是采集者提供的精确标识符。分析器只检查每个 run 的 `protocol` 与 `design.protocol` 完全相等，不会证明实际采集遵守了协议。可复核的协议记录至少应固定：软件与硬件版本、模型与 tokenizer 身份、请求语料及摘要、采样参数、到达过程与随机种子、预热与缓存规则、测量窗口、drain、超时、错误归类、时钟与整数毫秒量化、客户端并发上限，以及 run 的随机化或时间顺序。
+`protocol` 是采集者提供的精确标识符。默认检查每个 run 的 `protocol` 与 `design.protocol` 完全相等。可复核的协议记录至少应固定：软件与硬件版本、模型与 tokenizer 身份、请求语料及摘要、采样参数、到达过程与随机种子、预热与缓存规则、测量窗口、drain、超时、错误归类、时钟与整数毫秒量化、客户端并发上限，以及 run 的随机化或时间顺序。
+
+显式提供 `--plan` 时，分析器在排序前的原始设计上核对 `schema_version`、`design` 的全部值及数组顺序。`--environment` 另行核对本地实验记录：去掉顶层 `environment_sha256` 和 `protocol`，按键排序、紧凑分隔、ASCII 转义的 JSON 计算 SHA-256，与记录中的摘要及研究的 `env-` 协议标签交叉检查。若含 `design_sha256`，还要复算去掉 `protocol` 的原始设计摘要，避免循环引用。这些检查验证记录的一致性，不证明实际执行符合协议、文件来源可信或实验已经独立预注册。
 
 `evidence` 只能是 `synthetic` 或 `measured`。它只是 provenance 声明，程序不会验证真实性。合成输入可以测试计算路径，但不得表述为实测容量；默认 gate 不接受它，除非显式使用 `--allow-synthetic-gate`。该开关只改变 gate 行为，不改变证据性质。
 
@@ -167,7 +169,7 @@ $$
 
 该推断必须明确假设：同一 system-rate 单元的 block 级成功事件是独立同分布的 Bernoulli 变量，成功概率在重复期间保持不变。CLI 要求显式传入 `--assume-independent-repeats`，报告写入 `independence == "caller_assumed_not_verified"`；程序不能验证独立性、同分布、平稳性、无时间漂移或无选择性缺失。若重复共享服务状态、缓存、数据、时间趋势或故障源，该二项解释可能失效。Clopper–Pearson 的“exact”只指二项尾概率反演，不消除模型假设；由于离散性，实际覆盖率通常保守，NIST 的说明见 [文献映射](literature.md)。
 
-schema v2 为每个 run 要求唯一 `capture_id`。分析器还计算 `capture_fingerprint`：对 `window_ms` 与按值排序的逐请求 `(arrival, dispatch, stratum, ttft, e2e, output_tokens)` 规范化元组做 SHA-256；错误或缺失值使用实现中的哨兵表示。它忽略 request ID、run 标签和输入行顺序。可靠性分析拒绝任何完全相同的 fingerprint，防止仅改 ID 或重排行序就扩大样本量。
+schema v2 为每个 run 要求唯一 `capture_id`。分析器还计算 `capture_fingerprint`：对 `window_ms` 与按值排序的逐请求 `(arrival, dispatch, stratum, ttft, e2e, output_tokens)` 规范化元组做 SHA-256；错误或缺失值使用实现中的哨兵表示。它忽略 request ID、run 标签和输入行顺序。实测数据在整个 study 中检查完全相同的 fingerprint，所有涉及的块标为 `reused_capture_payload`，不进入有效样本，不产生该点的可靠性区间，也不能跨过该点放行；原计划单元仍计入误差预算。合成对照可重复构造相同输入，但有重复时拒绝统计推断。
 
 这些检查只能发现唯一 ID 复用与完全相同的规范化 payload。不同的 `capture_id` 可以由同一输入随意填写；不同 fingerprint 也可能来自近似克隆、同一底层请求、同一随机流或同一故障域。因此“ID 唯一”和“未发现完全相同 payload”都不是 IID、真实独立采集或无重复使用的证明。
 

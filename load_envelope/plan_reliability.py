@@ -34,7 +34,7 @@ def plan(target_bps, family_alpha_bps, cells, true_pass_bps, repeat_counts):
 
 
 def main(argv=None):
-    parser = argparse.ArgumentParser(description=__doc__)
+    parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     parser.add_argument("--target-bps", required=True, type=int)
     parser.add_argument("--family-alpha-bps", type=int, default=500)
     parser.add_argument("--cells", required=True, type=int)
