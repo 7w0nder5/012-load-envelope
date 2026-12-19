@@ -26,3 +26,14 @@ jobs:
       - run: python -B -m examples.demo --output demo-study.json
       - run: python -B -m load_envelope demo-study.json --gate-system steady --gate-rate-mrps 2000 --allow-synthetic-gate
       - run: python -B -m examples.mix_shift
+      - name: Verify installed wheel outside checkout
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          python -m pip wheel --no-deps --wheel-dir "$RUNNER_TEMP/wheels" .
+          python -m venv "$RUNNER_TEMP/wheel-test"
+          "$RUNNER_TEMP/wheel-test/bin/python" -m pip install --no-index --no-deps "$RUNNER_TEMP/wheels/"*.whl
+          cd "$RUNNER_TEMP"
+          for command in load-envelope load-envelope-assemble load-envelope-mix-validate load-envelope-plan load-envelope-paired load-envelope-llama-lab; do
+            "$RUNNER_TEMP/wheel-test/bin/$command" --help
+          done

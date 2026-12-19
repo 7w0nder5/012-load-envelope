@@ -1,11 +1,16 @@
-"""Version 1 study contract and offline capacity analysis."""
+"""Versioned study contracts and offline capacity analysis."""
 
 from dataclasses import dataclass
+from collections import Counter
 from fractions import Fraction
+import hashlib
+import json
 import re
 
 BPS = 10_000
 NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,79}\Z")
+REQUEST_KEYS = frozenset("id stratum status ttft_ms e2e_ms output_tokens".split())
+TIMED_REQUEST_KEYS = REQUEST_KEYS | {"arrival_offset_ms", "dispatch_offset_ms"}
 
 
 class EvidenceError(ValueError):
@@ -18,7 +23,8 @@ def require(condition, message):
 
 
 def shape(value, keys, where):
-    require(isinstance(value, dict) and set(value) == set(keys.split()), f"{where}: unexpected fields")
+    expected = set(keys.split()) if isinstance(keys, str) else keys
+    require(isinstance(value, dict) and value.keys() == expected, f"{where}: unexpected fields")
     return value
 
 
@@ -88,7 +94,13 @@ def floor(n):
     return n.numerator // n.denominator
 
 
-def measure(run, strata, minimum, tolerance):
+def reused_capture_fingerprints(systems):
+    counts = Counter(block["capture_fingerprint"] for system in systems
+                     for point in system["points"] for block in point["blocks"])
+    return {digest for digest, count in counts.items() if count > 1}
+
+
+def measure(run, strata, minimum, tolerance, dispatch_lag_budget=None):
     window = integer(run["window_ms"], 1, 86_400_000, "window_ms")
     attempts = sequence(run["requests"], "run.requests")
     scheduled = integer(run["scheduled_attempts"], 0, 100_000, "scheduled_attempts")
@@ -96,8 +108,13 @@ def measure(run, strata, minimum, tolerance):
     counts = {key: dict(attempts=0, compliant=0, errors=0, ttft_misses=0,
                         e2e_misses=0, tpot_misses=0, short_outputs=0) for key in sorted(strata)}
     ids = set()
+    dispatch_in_window = 0
+    late_dispatches = 0
+    lags = []
+    payload = []
+    keys = REQUEST_KEYS if dispatch_lag_budget is None else TIMED_REQUEST_KEYS
     for row in attempts:
-        shape(row, "id stratum status ttft_ms e2e_ms output_tokens", "request")
+        shape(row, keys, "request")
         request_id = name(row["id"], "request.id")
         require(request_id not in ids, "duplicate request ID within run")
         ids.add(request_id)
@@ -106,15 +123,30 @@ def measure(run, strata, minimum, tolerance):
         s, c = strata[key], counts[key]
         c["attempts"] += 1
         status = row["status"]
+        if dispatch_lag_budget is not None:
+            arrival = integer(row["arrival_offset_ms"], 0, window - 1, "arrival_offset_ms")
+            dispatch = row["dispatch_offset_ms"]
+            if dispatch is None:
+                require(status == "error", "an undispatched request cannot succeed")
+                late_dispatches += 1
+            else:
+                integer(dispatch, arrival, 172_800_000, "dispatch_offset_ms")
+                dispatch_in_window += dispatch < window
+                late_dispatches += dispatch >= window or dispatch - arrival > dispatch_lag_budget
+                lags.append(dispatch - arrival)
         metrics = (row["ttft_ms"], row["e2e_ms"], row["output_tokens"])
         if status == "error":
             require(metrics == (None, None, None), "error request must have null metrics")
             c["errors"] += 1
+            if dispatch_lag_budget is not None:
+                payload.append((arrival, -1 if dispatch is None else dispatch, key, -1, -1, -1))
             continue
         require(status == "ok", "unknown request status")
         start = integer(metrics[0], 0, 86_400_000, "ttft_ms")
         end = integer(metrics[1], start, 86_400_000, "e2e_ms")
         tokens = integer(metrics[2], 1, 10_000_000, "output_tokens")
+        if dispatch_lag_budget is not None:
+            payload.append((arrival, dispatch, key, start, end, tokens))
         misses = (start > s.max_ttft_ms, end > s.max_e2e_ms,
                   tokens > 1 and end - start > s.max_tpot_ms * (tokens - 1),
                   tokens < s.min_output_tokens)
@@ -122,14 +154,30 @@ def measure(run, strata, minimum, tolerance):
             c[field] += missed
         c["compliant"] += not any(misses)
 
-    actual = Fraction(len(attempts) * 1_000_000, window)
+    actual = Fraction((len(attempts) if dispatch_lag_budget is None else dispatch_in_window) * 1_000_000, window)
     target = run["rate_mrps"]
     gaps = []
     if abs(actual - target) * BPS > target * tolerance:
         gaps.append("arrival_rate_outside_tolerance")
+    if late_dispatches:
+        gaps.append("missing_or_late_dispatch")
     gaps.extend(f"insufficient_stratum:{key}" for key, c in counts.items() if c["attempts"] < minimum)
     result = {"block": run["block"], "window_ms": window, "actual_rate_mrps_floor": floor(actual),
               "strata": counts, "gaps": gaps, "worst_mix": None, "best_mix": None}
+    if dispatch_lag_budget is not None:
+        # Exact clone check ignores request IDs, labels on the run, and input row order.
+        fingerprint = hashlib.sha256(json.dumps([window, sorted(payload)], separators=(",", ":")).encode("ascii"))
+        schedule = hashlib.sha256(json.dumps([window, sorted(item[0] for item in payload)],
+                                             separators=(",", ":")).encode("ascii"))
+        offered_schedule = hashlib.sha256(json.dumps([window, sorted((item[0], item[2]) for item in payload)],
+                                                     separators=(",", ":")).encode("ascii"))
+        lags.sort()
+        result.update(capture_id=run["capture_id"], dispatch_in_window=dispatch_in_window,
+                      missing_or_late_dispatches=late_dispatches, capture_fingerprint=fingerprint.hexdigest(),
+                      arrival_schedule_fingerprint=schedule.hexdigest(),
+                      offered_schedule_fingerprint=offered_schedule.hexdigest(),
+                      dispatch_lag_ms={"p95_nearest_rank": lags[(95 * len(lags) + 99) // 100 - 1] if lags else None,
+                                       "max": lags[-1] if lags else None})
     if not gaps:
         ratios = {key: Fraction(c["compliant"], c["attempts"]) for key, c in counts.items()}
         for field, maximize in (("worst_mix", False), ("best_mix", True)):
@@ -140,25 +188,34 @@ def measure(run, strata, minimum, tolerance):
 
 def analyze(raw):
     shape(raw, "schema_version design runs", "study")
-    integer(raw["schema_version"], 1, 1, "schema_version")
-    d = shape(raw["design"], "model workload protocol evidence systems rates_mrps blocks arrival_tolerance_bps "
-              "min_attempts_per_stratum target_pass_bps strata", "design")
+    version = integer(raw["schema_version"], 1, 2, "schema_version")
+    design_keys = "model workload protocol evidence systems rates_mrps blocks arrival_tolerance_bps " \
+                  "min_attempts_per_stratum target_pass_bps strata"
+    if version == 2:
+        design_keys += " dispatch_lag_budget_ms"
+    d = shape(raw["design"], design_keys, "design")
     name(d["model"], "model")
     name(d["workload"], "workload")
     name(d["protocol"], "protocol")
     require(d["evidence"] in ("synthetic", "measured"), "evidence must be synthetic or measured")
     systems = sorted(unique([name(v, "system") for v in sequence(d["systems"], "systems", 20)], "systems"))
-    blocks = sorted(unique([name(v, "block") for v in sequence(d["blocks"], "blocks", 20)], "blocks"))
+    blocks = sorted(unique([name(v, "block") for v in sequence(d["blocks"], "blocks", 200)], "blocks"))
     rates = sorted(unique([integer(v, 1, 1_000_000_000, "rate_mrps")
                            for v in sequence(d["rates_mrps"], "rates_mrps", 60)], "rates_mrps"))
     require(systems and rates and len(blocks) >= 2, "need a system, a rate, and at least two blocks")
     tolerance = integer(d["arrival_tolerance_bps"], 0, 5_000, "arrival_tolerance_bps")
     minimum = integer(d["min_attempts_per_stratum"], 1, 100_000, "min_attempts_per_stratum")
     threshold = integer(d["target_pass_bps"], 1, BPS, "target_pass_bps")
+    dispatch_lag_budget = (integer(d["dispatch_lag_budget_ms"], 0, 60_000, "dispatch_lag_budget_ms")
+                           if version == 2 else None)
     strata = parse_strata(d["strata"])
     observed = {}
+    capture_ids = set()
     for run in sequence(raw["runs"], "runs", 24_000):
-        shape(run, "system rate_mrps block protocol window_ms scheduled_attempts requests", "run")
+        run_keys = "system rate_mrps block protocol window_ms scheduled_attempts requests"
+        if version == 2:
+            run_keys += " capture_id"
+        shape(run, run_keys, "run")
         require(run["protocol"] == d["protocol"], "run does not match the study protocol ID")
         system = name(run["system"], "run.system")
         block = name(run["block"], "run.block")
@@ -166,11 +223,15 @@ def analyze(raw):
         require(system in systems and rate in rates and block in blocks, "run outside planned grid")
         key = (system, rate, block)
         require(key not in observed, "duplicate planned run")
-        observed[key] = measure(run, strata, minimum, tolerance)
+        if version == 2:
+            capture_id = name(run["capture_id"], "capture_id")
+            require(capture_id not in capture_ids, "capture_id reused across runs")
+            capture_ids.add(capture_id)
+        observed[key] = measure(run, strata, minimum, tolerance, dispatch_lag_budget)
 
     report = {}
     for system in systems:
-        certified = None
+        observed_rate = None
         prefix = True
         points = []
         for rate in rates:
@@ -181,12 +242,14 @@ def analyze(raw):
             state = ("pass" if worst[0] >= threshold else "fail") if complete else "incomplete"
             prefix = prefix and state == "pass"
             if prefix:
-                certified = rate
+                observed_rate = rate
             points.append({"rate_mrps": rate, "status": state, "in_observed_pass_prefix": prefix,
                            "missing_blocks": absent, "worst_pass_bps_floor": worst[0] if worst else None,
                            "limiting_block": worst[1] if worst else None, "blocks": data})
-        report[system] = {"observed_grid_rate_mrps": certified, "points": points}
-    return {"schema_version": 1, "model": d["model"], "workload": d["workload"],
+        report[system] = {"observed_grid_rate_mrps": observed_rate, "points": points}
+    return {"schema_version": version, "model": d["model"], "workload": d["workload"],
             "protocol": d["protocol"], "evidence": d["evidence"],
+            "arrival_evidence": "client_dispatch_offsets" if version == 2 else "scheduled_rows_only",
+            "design": {**d, "systems": systems, "rates_mrps": rates, "blocks": blocks},
             "mix_method": "conditional_reweighting_not_retested",
             "target_pass_bps": threshold, "systems": report}

@@ -1,0 +1,27 @@
+[build-system]
+requires = ["setuptools>=77.0.3"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "load-envelope-012"
+version = "0.2.0"
+description = "Offline inference safety and capacity evidence analysis"
+readme = "README.md"
+requires-python = ">=3.10"
+license = "MIT"
+license-files = ["LICENSE"]
+dependencies = []
+
+[project.urls]
+Repository = "https://github.com/7w0nder5/012-load-envelope"
+
+[project.scripts]
+load-envelope = "load_envelope.__main__:main"
+load-envelope-assemble = "load_envelope.assemble:main"
+load-envelope-mix-validate = "load_envelope.mix_validate:main"
+load-envelope-plan = "load_envelope.plan_reliability:main"
+load-envelope-paired = "load_envelope.paired:main"
+load-envelope-llama-lab = "load_envelope.llama_lab:main"
+
+[tool.setuptools]
+packages = ["load_envelope"]

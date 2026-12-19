@@ -29,4 +29,14 @@ Reproduce with `python -m examples.mix_shift`. One simulated worker receives 100
 
 Why the gap: mean service demand increases from 120 ms to 300 ms per 200 ms between arrivals. Waiting time changes the class-conditionals. Reweighting the original measurements pretends they are unchanged. This is why the report uses `conditional_reweighting_not_retested` even if the input came from real measurements.
 
-The next real experiment should sweep both arrival rate and long-request share while keeping arrivals, model revision, decode limits, cache state, and instrumentation version controlled. Compare the projected and newly measured class-conditionals before trusting a capacity decision. The tool deliberately does not estimate confidence or fill unrun cells.
+The [real mix sweep](local-measurements.md#study-a--actual-second-mix-holdout) compares the projected and newly measured class-conditionals rather than taking the simulation as evidence of magnitude. Neither this simulation nor that descriptive comparison assigns confidence bounds or fills unrun cells.
+
+## Experiment C — shared state breaks run-level coverage
+
+`python -m examples.dependence_stress` is an exact binomial enumeration, not Monte Carlo. There are 40 runs with marginal run-pass probability 0.9. In the first model all repeats are independent Bernoulli(0.9). In the second, a host state is shared by the whole experiment: conditional run-pass probability is 0.8 or 1.0, each with probability 0.5. Both models have the same per-run marginal, but the nominal 95% interval misses it **3.02%** versus **70.35%** of the time (rounded down). Adding correlated requests or fresh process IDs does not fix the model mismatch.
+
+The implementation was also cross-checked against SciPy 1.18.1 `beta.ppf` over 21,024 `(n,k,alpha)` grid cells, including all `n=2..200`, representative interior and boundary counts, and 12 tail probabilities. Across 42,048 quantized endpoints there were no integer disagreements or inward-rounding violations within the `2e-7` bps reference tolerance. SciPy is a test reference only; the tool uses exact rational binomial tails with no runtime dependency.
+
+## Experiment D — legacy replay analyzer cost
+
+On the local Windows host, [the cold-process harness](../examples/compare_analyzer.py) alternated baseline/current order for 24 paired executions on the same [pinned vLLM replay](public-replay.md) converted to v1 study SHA-256 `9aba26e58d63674f2cfc85d322f00bc90172681a044ccf7f8d8abf89e22beee4`. Baseline was release commit `b1c8006662d6410f47adabdc31fe4611761bb24f`. All 24 pairs agreed on the descriptive point decisions. Median end-to-end process time was **580.798 ms** at baseline and **538.976 ms** with the revised analyzer; the paired median ratio was **0.935**. This includes Python startup, reading, normalization, decision computation and report serialization. It does not measure v2 tracking or the optional exact interval calculation. No universal speedup follows from a single host and one input.
