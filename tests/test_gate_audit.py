@@ -76,6 +76,41 @@ class GateAudit(unittest.TestCase):
         self.assertEqual(pair["gaps"][0]["reason"], "reused_capture_payload")
         self.assertEqual(compare(report, "steady", "edge")["rows"][0]["reason"], "reused_capture_payload")
 
+    def test_compact_decision_preserves_gate_provenance_and_only_requested_prefix(self):
+        args = ["--plan", DATA / "fresh-bound-plan.json",
+                "--environment", DATA / "fresh-bound-environment.json",
+                "--gate-system", "fresh-gpu", "--gate-rate-mrps", 4000]
+        path = DATA / "fresh-bound-study.json"
+        full = json.loads(self.cli(path, *args).stdout)
+        small = json.loads(self.cli(path, *args, "--format", "decision").stdout)
+        for key in ("study_sha256", "plan_sha256", "environment_binding",
+                    "environment_file_sha256", "gate", "arrival_evidence"):
+            self.assertEqual(small[key], full[key])
+        self.assertNotIn("systems", small)
+        grid = full["systems"]["fresh-gpu"]["points"]
+        self.assertEqual([p["rate_mrps"] for p in small["points"]],
+                         [p["rate_mrps"] for p in grid if p["rate_mrps"] <= 4000])
+        self.assertTrue(all("blocks" not in p for p in small["points"]))
+
+    def test_compact_gate_keeps_failure_and_uncertainty_distinct(self):
+        path = self.save("grid.json", v2())
+        args = ["--gate-system", "edge", "--format", "decision", "--gate-rate-mrps"]
+        refused = self.cli(path, *args, 1000, code=2)
+        self.assertEqual(json.loads(refused.stdout)["gate"]["status"], "synthetic_evidence")
+        args.insert(0, "--allow-synthetic-gate")
+        failed = json.loads(self.cli(path, *args, 4000, code=1).stdout)
+        self.assertEqual(failed["gate"]["blocker"]["rate_mrps"], 2000)
+        uncertain = json.loads(self.cli(path, *args, 1000, "--block-reliability-bps", 9000,
+                                       "--assume-independent-repeats", code=2).stdout)
+        self.assertEqual(uncertain["gate"]["blocker"]["layer"], "reliability")
+        self.assertEqual(uncertain["reliability"]["target_bps"], 9000)
+        self.assertEqual(len(uncertain["points"]), 1)
+        self.assertEqual(uncertain["points"][0]["reliability"]["status"], "inconclusive")
+
+    def test_decision_requires_a_gate_before_loading_data(self):
+        result = self.cli(self.folder / "absent.json", "--format", "decision", code=2)
+        self.assertIn(b"decision format requires", result.stderr)
+
     def test_gate_locates_lower_blocking_point_and_missing_repeat(self):
         path = self.save("grid.json", v2())
         args = ["--allow-synthetic-gate", "--gate-rate-mrps", "4000", "--gate-system"]

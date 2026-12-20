@@ -44,6 +44,31 @@ def gate(report, system, rate, allow_synthetic, allow_legacy=False):
     return _decision(report, system, rate, allow_synthetic, allow_legacy)[:2]
 
 
+def decision_record(report, sources):
+    """Keep the gate evidence for the requested prefix without per-request details."""
+    decision = report["gate"]
+    system = report["systems"][decision["system"]]
+    record = {
+        **sources,
+        "gate": decision,
+        "evidence": report["evidence"],
+        "arrival_evidence": report["arrival_evidence"],
+        "target_pass_bps": report["target_pass_bps"],
+        "mix_method": report["mix_method"],
+        "points": [],
+    }
+    if "reliability" in report:
+        record["reliability"] = report["reliability"]
+    for point in system["points"]:
+        if point["rate_mrps"] > decision["rate_mrps"]:
+            break
+        record["points"].append({
+            key: point[key] for key in ("rate_mrps", "status", "worst_pass_bps_floor",
+                                        "limiting_block", "reliability") if key in point
+        })
+    return record
+
+
 def gate_markdown(report):
     decision = report["gate"]
     lines = ["", f"Gate: **{decision['status']}** for `{decision['system']}` "
@@ -129,7 +154,8 @@ def markdown(report):
 def main(argv=None):
     parser = argparse.ArgumentParser(prog="load-envelope", allow_abbrev=False)
     add_study_arguments(parser)
-    parser.add_argument("--format", choices=("json", "markdown"), default="json")
+    parser.add_argument("--format", choices=("json", "markdown", "decision"), default="json",
+                        help="decision emits compact JSON for the requested gate and lower rates")
     parser.add_argument("--gate-system")
     parser.add_argument("--gate-rate-mrps", type=int)
     parser.add_argument("--allow-synthetic-gate", action="store_true")
@@ -145,14 +171,16 @@ def main(argv=None):
                 "specify both gate system and rate")
         require(not (args.allow_synthetic_gate or args.allow_legacy_scheduled_only) or args.gate_system is not None,
                 "gate options require a gate")
+        require(args.format != "decision" or args.gate_system is not None,
+                "decision format requires a gate system and rate")
+        if args.block_reliability_bps is None:
+            require(args.family_alpha_bps is None and not args.assume_independent_repeats,
+                    "inference options require block reliability mode")
         report, sources = read_report(args)
         if args.block_reliability_bps is not None:
             alpha = 500 if args.family_alpha_bps is None else args.family_alpha_bps
             analyze_reliability(report, args.block_reliability_bps, alpha,
                                 assume_independent=args.assume_independent_repeats)
-        else:
-            require(args.family_alpha_bps is None and not args.assume_independent_repeats,
-                    "inference options require block reliability mode")
         report.update(sources)
         code = 0
         if args.gate_system is not None:
@@ -162,6 +190,8 @@ def main(argv=None):
                               "blocker": blocker,
                               "criterion": "observed_prefix_and_independent_run_reliability"
                               if "reliability" in report else "observed_prefix"}
+        if args.format == "decision":
+            report = decision_record(report, sources)
         output = (markdown(report) if args.format == "markdown"
                   else json.dumps(report, sort_keys=True, indent=2, ensure_ascii=True) + "\n")
     except EvidenceError as exc:

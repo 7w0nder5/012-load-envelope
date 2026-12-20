@@ -8,6 +8,8 @@ Version 0.3 checks a study against a separate plan and lab environment record, i
 
 ## Try a measured decision
 
+For CI logs, add `--format decision` to a gate command. The JSON keeps the input digests, the decision and all tested rates up to the target for one system. Read `gate.status` before interpreting a passing point. A lower rate can block the whole rollout. The full study is still checked, including the entire grid for simultaneous reliability bounds.
+
 From the source checkout, reproduce a 4 RPS decision from the archived 40-run study:
 
 ```text
