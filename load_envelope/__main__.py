@@ -7,6 +7,13 @@ from .reliability import analyze_reliability
 from .provenance import add_study_arguments, read_report
 
 
+def _gaps(point):
+    return {
+        "missing_blocks": point["missing_blocks"],
+        "block_gaps": {b["block"]: b["gaps"] for b in point["blocks"] if b["gaps"]},
+    }
+
+
 def _decision(report, system, rate, allow_synthetic, allow_legacy):
     require(system in report["systems"], "unknown gate system")
     points = report["systems"][system]["points"]
@@ -29,8 +36,7 @@ def _decision(report, system, rate, allow_synthetic, allow_legacy):
                 continue
             blocker = {"layer": layer, "rate_mrps": point["rate_mrps"]}
             if state == "incomplete":
-                blocker["missing_blocks"] = point["missing_blocks"]
-                blocker["block_gaps"] = {b["block"]: b["gaps"] for b in point["blocks"] if b["gaps"]}
+                blocker.update(_gaps(point))
             elif layer == "observed":
                 blocker["limiting_block"] = point["limiting_block"]
                 blocker["worst_pass_bps_floor"] = point["worst_pass_bps_floor"]
@@ -62,10 +68,13 @@ def decision_record(report, sources):
     for point in system["points"]:
         if point["rate_mrps"] > decision["rate_mrps"]:
             break
-        record["points"].append({
+        entry = {
             key: point[key] for key in ("rate_mrps", "status", "worst_pass_bps_floor",
                                         "limiting_block", "reliability") if key in point
-        })
+        }
+        if point["status"] == "incomplete":
+            entry.update(_gaps(point))
+        record["points"].append(entry)
     return record
 
 

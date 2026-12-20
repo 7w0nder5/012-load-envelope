@@ -107,6 +107,27 @@ class GateAudit(unittest.TestCase):
         self.assertEqual(len(uncertain["points"]), 1)
         self.assertEqual(uncertain["points"][0]["reliability"]["status"], "inconclusive")
 
+    def test_compact_decision_lists_all_gaps_through_target_in_rate_order(self):
+        raw = v2()
+        raw["runs"] = [r for r in raw["runs"] if not (
+            r["system"] == "edge" and r["block"] == "repeat-c")]
+        late = next(r for r in raw["runs"] if
+                    (r["system"], r["rate_mrps"], r["block"]) == ("edge", 2000, "repeat-b"))
+        late["requests"][0]["dispatch_offset_ms"] = 150
+        raw["runs"].reverse()
+        args = ["--gate-system", "edge", "--allow-synthetic-gate", "--gate-rate-mrps", 2000]
+        path = self.save("gaps.json", raw)
+        decision = json.loads(self.cli(path, *args, "--format", "decision", code=2).stdout)
+        full = json.loads(self.cli(path, *args, code=2).stdout)
+        self.assertEqual(decision["gate"], full["gate"])
+        self.assertEqual(decision["gate"]["blocker"]["rate_mrps"], 1000)
+        points = decision["points"]
+        self.assertEqual([p["rate_mrps"] for p in points], [1000, 2000])
+        self.assertEqual([p["missing_blocks"] for p in points], [["repeat-c"], ["repeat-c"]])
+        self.assertEqual(points[0]["block_gaps"], {})
+        self.assertIn("missing_or_late_dispatch", points[1]["block_gaps"]["repeat-b"])
+        self.assertNotIn("blocks", points[1])
+
     def test_decision_requires_a_gate_before_loading_data(self):
         result = self.cli(self.folder / "absent.json", "--format", "decision", code=2)
         self.assertIn(b"decision format requires", result.stderr)
