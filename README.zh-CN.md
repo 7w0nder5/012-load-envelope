@@ -2,7 +2,15 @@
 
 推理压测跑完后，真正要回答的是：**哪些已测试的请求速率，在业务流量构成变化后仍有证据支持达标？** Load Envelope 是一套离线分析工具，不会重新测压。它把失败算进分母，检查每档实际请求速率和重复试验是否充足，再计算请求类别占比区间内的联合 SLO。
 
-### 用真实测量复查上线决策
+[English](README.md)
+
+## 为什么一次通过不能推算容量？
+
+下面两个例子使用不同配置。要找容量边界，先固定系统与流量方案，再逐档检查目标速率及以下的记录。不能把一个系统的通过点和另一个系统的失败点合成容量区间。
+
+[预设方案](data/local/fresh-bound-plan.json) · [通过记录](data/local/fresh-bound-study.json) · [失败记录](data/local/slots-study.json) · [决策测试](tests/test_gate_audit.py)
+
+## 用真实测量复查上线决策
 
 在 CI 中可以把下方命令的 `--format markdown` 换成 `--format decision`。精简 JSON 只列出目标系统从最低档到目标速率的结果，保留输入摘要、判定和阻塞原因。请先看 `gate.status`，低速档缺少证据时，即使目标档通过也不能放行。统计校验依旧用完整实验网格。
 
@@ -19,7 +27,7 @@ python -m load_envelope data/local/slots-study.json --gate-system slot-2 --gate-
 
 同一到达计划在[新版双槽位复测](docs/local-measurements.md#study-e--paired-replication-with-a-design-bound-protocol)中得到 8/8 达标，与上面的历史实验不同。即使假设各轮独立，按两个配置同时计算的 95% 区间下界也只有 57.82%，不足以确认 90% 的整轮可靠性。两个实验分开保存，不能挑选更好的那批放行。
 
-### 合成对照
+## 合成对照
 
 ```text
 python -m examples.demo --output demo-study.json
@@ -34,3 +42,8 @@ python -m examples.mix_shift
 可选统计门禁以完整重复运行为试验单位，要求调用方预先声明独立同分布假设，并为整个网格分配误差预算；它不把同一批的请求当独立样本，也不会推翻已观察到的失败。另有同一计划到达序列下的真实配比复测，用于量化重加权误差。[方法与实验协议](docs/methodology.md) · [文献到代码](docs/literature.md)。这些结果不能外推为生产容量保证。资源和输出质量仍需单独验证。
 
 [上线审查接入指南](docs/rollout-check.md)用两份实测工件演示了怎样区分通过、明确失败和证据不足。
+
+
+---
+
+[全部项目](https://github.com/7w0nder5)　·　[持续集成](https://github.com/7w0nder5/012-load-envelope/actions)

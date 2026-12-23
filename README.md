@@ -6,6 +6,12 @@
 
 Version 0.3 checks a study against a separate plan and lab environment record, identifies the point blocking rollout and quarantines exact duplicate measured captures. A matching protocol string and a capture ID do not prove that two runs were comparable or independent.
 
+## Why one passing rate is insufficient
+
+The two examples below use different configurations. To estimate a boundary, hold the system and workload plan fixed and inspect every lower rate. Combining one passing run from one system with a failure from another would give a misleading interval.
+
+[Plan](data/local/fresh-bound-plan.json) · [Passing study](data/local/fresh-bound-study.json) · [Failing study](data/local/slots-study.json) · [Gate tests](tests/test_gate_audit.py)
+
 ## Try a measured decision
 
 For CI logs, add `--format decision` to a gate command. The JSON keeps the input digests, the decision and all tested rates up to the target for one system. Read `gate.status` before interpreting a passing point. A lower rate can block the whole rollout. The full study is still checked, including the entire grid for simultaneous reliability bounds.
@@ -119,3 +125,8 @@ python -m load_envelope.paired data/local/slots-study.json --baseline slot-1 --t
 This reports actual-mix SLO differences, not a causal effect or an SLO gate. An incomplete comparison exits `2`. Add `--assume-independent-signs` only if the prespecified test's fair, independent nonzero signs are justified under the null. The result does not verify that assumption.
 
 The analyzer, assembler and validation CLIs work offline. The optional `llama_lab` collector contacts **only** a caller-started trusted loopback server with bounded requests; it does not accept remote URLs. Source records contain metrics and IDs, not prompts, generated text or credentials. See the [local experiments](docs/local-measurements.md) for the actual GPU runs and their limits. [MIT license](LICENSE).
+
+
+---
+
+[Project index](https://github.com/7w0nder5)　·　[CI runs](https://github.com/7w0nder5/012-load-envelope/actions)
