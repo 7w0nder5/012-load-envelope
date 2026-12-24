@@ -28,6 +28,14 @@ The expected result is **pass**. The external plan fixes the design; this histor
 
 The [new paired replication](docs/local-measurements.md#study-e--paired-replication-with-a-design-bound-protocol) tells a different story: the two-slot configuration passed 8/8 blocks, yet the lower run-reliability limit was just 57.82%. Both sessions remain available; passing on a rerun does not cancel an earlier failure.
 
+## Compare the planned rates in a spreadsheet
+
+```sh
+python -m load_envelope data/local/slots-study.json --gate-system slot-2 --gate-rate-mrps 8000 --format csv
+```
+
+Save stdout as CSV. The example exits `1`. At 8,000 mRPS the `slot-2` row has a worst pass fraction of 7,800 bps (78%) against 9,000 bps (90%). Each system and planned rate has a row. The gate columns are filled only at the requested target. Check `blocker_rate_mrps` for a lower rate that blocked it. Empty bounds indicate missing evidence or an analysis that was not requested. The study digest identifies the source of every row.
+
 ## Run the synthetic controls
 
 Python 3.10+, no external Python packages, GPU, networking, or credentials. From the repository root:

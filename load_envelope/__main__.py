@@ -1,4 +1,6 @@
 import argparse
+import csv
+import io
 import json
 import sys
 
@@ -110,6 +112,35 @@ def gate_markdown(report):
     return lines
 
 
+def grid_csv(report):
+    """Write every planned point. An empty value and a measured zero differ."""
+    stream = io.StringIO(newline="")
+    rows = csv.writer(stream, lineterminator="\r\n")
+    rows.writerow([
+        "study_sha256", "evidence", "arrival_evidence", "system", "rate_mrps",
+        "target_pass_bps", "worst_pass_bps_floor", "status", "in_observed_pass_prefix",
+        "reliability_target_bps", "reliability_status", "passes", "n", "lower_bps", "upper_bps",
+        "gate_status", "gate_criterion", "blocker_layer", "blocker_rate_mrps",
+    ])
+    gate_info = report.get("gate", {})
+    for system, result in report["systems"].items():
+        for point in result["points"]:
+            rate = point["rate_mrps"]
+            at_target = system == gate_info.get("system") and rate == gate_info.get("rate_mrps")
+            decision = gate_info if at_target else {}
+            blocker = decision.get("blocker") or {}
+            reliability = point.get("reliability", {})
+            rows.writerow([
+                report["study_sha256"], report["evidence"], report["arrival_evidence"], system, rate,
+                report["target_pass_bps"], point["worst_pass_bps_floor"], point["status"],
+                int(point["in_observed_pass_prefix"]), report.get("reliability", {}).get("target_bps"),
+                reliability.get("status"), reliability.get("passes"), reliability.get("n"),
+                reliability.get("lower_bps"), reliability.get("upper_bps"),
+                decision.get("status"), decision.get("criterion"), blocker.get("layer"), blocker.get("rate_mrps"),
+            ])
+    return stream.getvalue()
+
+
 def markdown(report):
     lines = ["# Inference capacity evidence", "",
              f"- Evidence: **{report['evidence']}**",
@@ -163,8 +194,8 @@ def markdown(report):
 def main(argv=None):
     parser = argparse.ArgumentParser(prog="load-envelope", allow_abbrev=False)
     add_study_arguments(parser)
-    parser.add_argument("--format", choices=("json", "markdown", "decision"), default="json",
-                        help="decision emits compact JSON for the requested gate and lower rates")
+    parser.add_argument("--format", choices=("json", "markdown", "decision", "csv"), default="json",
+                        help="decision emits compact gate JSON, csv emits one row per planned point")
     parser.add_argument("--gate-system")
     parser.add_argument("--gate-rate-mrps", type=int)
     parser.add_argument("--allow-synthetic-gate", action="store_true")
@@ -201,8 +232,12 @@ def main(argv=None):
                               if "reliability" in report else "observed_prefix"}
         if args.format == "decision":
             report = decision_record(report, sources)
-        output = (markdown(report) if args.format == "markdown"
-                  else json.dumps(report, sort_keys=True, indent=2, ensure_ascii=True) + "\n")
+        if args.format == "markdown":
+            output = markdown(report)
+        elif args.format == "csv":
+            output = grid_csv(report)
+        else:
+            output = json.dumps(report, sort_keys=True, indent=2, ensure_ascii=True) + "\n"
     except EvidenceError as exc:
         print(f"load-envelope: {exc}", file=sys.stderr)
         return 2

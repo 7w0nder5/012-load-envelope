@@ -1,7 +1,9 @@
 """Regression checks at the public CLI boundary, including negative evidence."""
 
 from copy import deepcopy
+import csv
 import hashlib
+import io
 import json
 from pathlib import Path
 import subprocess
@@ -91,6 +93,39 @@ class GateAudit(unittest.TestCase):
         self.assertEqual([p["rate_mrps"] for p in small["points"]],
                          [p["rate_mrps"] for p in grid if p["rate_mrps"] <= 4000])
         self.assertTrue(all("blocks" not in p for p in small["points"]))
+
+    def test_csv_keeps_every_point_and_marks_only_the_requested_gate(self):
+        path = self.save("grid.json", v2())
+        options = ["--allow-synthetic-gate", "--gate-system", "edge", "--gate-rate-mrps", 4000]
+        report = json.loads(self.cli(path, *options, code=1).stdout)
+        raw = self.cli(path, *options, "--format", "csv", code=1).stdout
+        self.assertNotIn(b"\r\r\n", raw)
+        rows = list(csv.DictReader(io.StringIO(raw.decode("utf-8"), newline="")))
+        points = [(key, p) for key, s in report["systems"].items() for p in s["points"]]
+        self.assertEqual(len(rows), len(points))
+        for row, (system, point) in zip(rows, points):
+            self.assertEqual(row["study_sha256"], report["study_sha256"])
+            self.assertEqual(row["system"], system)
+            self.assertEqual(int(row["rate_mrps"]), point["rate_mrps"])
+            self.assertEqual(row["status"], point["status"])
+            self.assertEqual(row["reliability_status"], "")
+            self.assertEqual(row["n"], "")
+        gate, = [row for row in rows if row["gate_status"]]
+        self.assertEqual((gate["system"], gate["rate_mrps"], gate["gate_status"]), ("edge", "4000", "fail"))
+        self.assertEqual(gate["blocker_rate_mrps"], "2000")
+
+    def test_csv_distinguishes_reliability_from_observed_pass(self):
+        path = self.save("grid.json", v2())
+        options = ["--allow-synthetic-gate", "--gate-system", "edge", "--gate-rate-mrps", 1000,
+                   "--block-reliability-bps", 9000, "--assume-independent-repeats"]
+        raw = self.cli(path, *options, "--format", "csv", code=2).stdout
+        rows = csv.DictReader(io.StringIO(raw.decode("utf-8"), newline=""))
+        row, = [r for r in rows if r["gate_status"]]
+        self.assertEqual(row["reliability_status"], "inconclusive")
+        self.assertEqual(row["blocker_layer"], "reliability")
+        self.assertEqual(row["in_observed_pass_prefix"], "1")
+        self.assertGreater(int(row["n"]), 0)
+        self.assertLess(int(row["lower_bps"]), int(row["reliability_target_bps"]))
 
     def test_compact_gate_keeps_failure_and_uncertainty_distinct(self):
         path = self.save("grid.json", v2())

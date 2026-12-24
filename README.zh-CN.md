@@ -27,6 +27,14 @@ python -m load_envelope data/local/slots-study.json --gate-system slot-2 --gate-
 
 同一到达计划在[新版双槽位复测](docs/local-measurements.md#study-e--paired-replication-with-a-design-bound-protocol)中得到 8/8 达标，与上面的历史实验不同。即使假设各轮独立，按两个配置同时计算的 95% 区间下界也只有 57.82%，不足以确认 90% 的整轮可靠性。两个实验分开保存，不能挑选更好的那批放行。
 
+## 导出逐档数据
+
+```sh
+python -m load_envelope data/local/slots-study.json --gate-system slot-2 --gate-rate-mrps 8000 --format csv
+```
+
+把标准输出保存为 CSV 后按系统和速率筛选。示例返回 `1`。`slot-2` 在 8,000 mRPS 的最不利达标率为 7,800 bps（78%），低于 9,000 bps（90%）目标。每个系统的每档计划速率都占一行，只有本次请求的目标行填写 `gate_status`。`blocker_rate_mrps` 可指出先阻止放行的低速档。未启用可靠性分析或证据不足时区间留空，不能按零处理。
+
 ## 合成对照
 
 ```text
