@@ -28,6 +28,25 @@ The expected result is **pass**. The external plan fixes the design; this histor
 
 The [new paired replication](docs/local-measurements.md#study-e--paired-replication-with-a-design-bound-protocol) tells a different story: the two-slot configuration passed 8/8 blocks, yet the lower run-reliability limit was just 57.82%. Both sessions remain available; passing on a rerun does not cancel an earlier failure.
 
+### Reproduce all three gate outcomes
+
+Run one checked walkthrough over the archived measured studies:
+
+```sh
+python -m examples.decision_walkthrough
+```
+
+It invokes the real CLI three times and verifies both the decision and process exit code. The deterministic summary is:
+
+```csv
+scenario,status,exit_code,blocker_layer,blocker_rate_mrps
+observed-pass,pass,0,,
+observed-fail,fail,1,observed,8000
+reliability-inconclusive,inconclusive,2,reliability,8000
+```
+
+The walkthrough is an offline replay of checked-in evidence, not a new capacity measurement. Its integration test guards the archived pass, measured failure and statistically inconclusive paths together.
+
 ## Compare the planned rates in a spreadsheet
 
 ```sh

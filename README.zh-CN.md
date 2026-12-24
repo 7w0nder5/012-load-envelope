@@ -27,6 +27,25 @@ python -m load_envelope data/local/slots-study.json --gate-system slot-2 --gate-
 
 同一到达计划在[新版双槽位复测](docs/local-measurements.md#study-e--paired-replication-with-a-design-bound-protocol)中得到 8/8 达标，与上面的历史实验不同。即使假设各轮独立，按两个配置同时计算的 95% 区间下界也只有 57.82%，不足以确认 90% 的整轮可靠性。两个实验分开保存，不能挑选更好的那批放行。
 
+### 一次复现三种 gate 结果
+
+用已归档的实测数据执行受测试保护的复算：
+
+```sh
+python -m examples.decision_walkthrough
+```
+
+脚本会三次调用真实 CLI，同时核对决策与进程退出码，生成固定摘要：
+
+```csv
+scenario,status,exit_code,blocker_layer,blocker_rate_mrps
+observed-pass,pass,0,,
+observed-fail,fail,1,observed,8000
+reliability-inconclusive,inconclusive,2,reliability,8000
+```
+
+这是对仓库内证据的离线重放，不是新的容量测量。集成测试会同时锁定历史通过、实测失败和统计不确定三条路径。
+
 ## 导出逐档数据
 
 ```sh
